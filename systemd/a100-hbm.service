@@ -1,0 +1,14 @@
+[Unit]
+Description=Unified HBM2e controller (1728 MHz boost + 756 MHz auto-idle) for converted A100 (0x20B5)
+After=systemd-modules-load.service systemd-udevd.service local-fs.target
+Before=docker.service containerd.service dsv41-tp4.service
+
+[Service]
+Type=simple
+ExecStartPre=/opt/a100-hbm-auto/load_1728.sh
+ExecStart=/usr/bin/python3 -u /opt/a100-hbm-auto/policy_daemon.py
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
