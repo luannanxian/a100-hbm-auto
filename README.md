@@ -14,14 +14,33 @@ Unified Linux kernel module and systemd policy daemon for **HBM2e frequency boos
 - **Model-aware policy daemon (`scripts/policy_daemon.py` + `systemd/a100-hbm.service`)**:
   - Keeps full **1728 MHz (`hbm_auto=0`)** during model weight loading.
   - Automatically enables **756 MHz idle scaling (`hbm_auto=1`)** once the serving API is ready.
+  - Preserves the `100 ms` ready-window setting across `a100-hbm.service` restarts when `/run/dsv41-tp4-hbm-window` is present.
+- **Short idle window & low-wake hotspot telemetry (`scripts/window.py`, `systemd/85-hbm-window.conf`, `scripts/hotspot_cache.py`)**:
+  - Shortens `hbm_idle_ms` from `2000 ms` to `100 ms` while the model is ready, raising 756 MHz residency from ~50% to ~96% and restoring `2000 ms` on stop.
+  - Caches NVAPI hotspot sensor-selection masks for 5 minutes (still reading live temperatures every 5 s) to reduce telemetry-induced HBM wakeups.
 
 ## Measured Results (4× Converted A100 80GB PCIe, ~79 GB/card vLLM Resident)
+
+### Mode Comparison (Single-Point Floor)
 
 | Mode | HBM Clock | Per-GPU Idle Power | 4× GPU Total | Notes |
 |---|---:|---:|---:|---|
 | Stock busy | 1728 MHz | 38.7 – 41.0 W | ~159 W | Baseline (SM P8 / 330 MHz) |
 | **`stop_fb=0` (default)** | **756 MHz** | **26.7 – 29.0 W** | **~111 W (-48 W / -30%)** | **Stable, 0 ECC errors, instant wakeup** |
 | `stop_fb=1` (not recommended) | 540 MHz | 26.0 – 28.2 W | ~108 W | Only ~3 W extra savings; can trigger `FB_STOP_OUTPUT=0x3ffffc04` hang |
+
+### Sustained Idle Power with `100 ms` Window + Hotspot Sensor Cache (2026-12-14)
+
+Measured with 150 W PL, TP4, DSpark, 256K context, and `CUDA_DISABLE_PERF_BOOST=1`:
+
+| Stage | Sample Window | 4× GPU Avg Power | 756 MHz Residency |
+|---|---:|---:|---:|
+| Default (`hbm_idle_ms=2000`) | 120 s | 135.80 W | 49.90% |
+| `hbm_idle_ms=100` only | 300 s | 113.38 W | 95.15% |
+| `hbm_idle_ms=100` + hotspot sensor cache | 180 s | 112.56 W | 95.94% |
+| Both active (diagnostics off) | 120 s | **112.72 W (-23.08 W / -17.0%)** | — |
+
+Wakeup verification: single-request TTFT **161 ms**, 8-concurrency median TTFT **346 ms**, 29/29 short requests correct with 0 GPU errors.
 
 > **Warning:** Do **not** use `stop_fb=1` (540 MHz) in production. It saves less than 1 W per card over 756 MHz while risking a hardware `FB_STOP` clear timeout (`0x3ffffc04`) that requires a full reboot.
 

@@ -9,7 +9,9 @@ from pathlib import Path
 
 AUTO_PATH = Path("/sys/module/a100_hbm_auto/parameters/hbm_auto")
 IDLE_PATH = Path("/sys/module/a100_hbm_auto/parameters/hbm_idle_ms")
+WINDOW_MARKER = Path("/run/dsv41-tp4-hbm-window")
 IDLE_MS = 2000
+READY_IDLE_MS = 100
 VLLM_MODELS_URL = "http://127.0.0.1:8001/v1/models"
 SERVICE_NAME = "dsv41-tp4.service"
 
@@ -66,15 +68,16 @@ def vllm_ready():
 
 
 def main():
+    target_idle = READY_IDLE_MS if WINDOW_MARKER.is_file() else IDLE_MS
     # Ensure module is loaded with safe 756 MHz pll-only mode, starting in BUSY (hbm_auto=0)
     if not AUTO_PATH.exists():
         subprocess.run(
-            ["modprobe", "a100_hbm_auto", "stop_fb=0", "hbm_auto=0", f"hbm_idle_ms={IDLE_MS}"],
+            ["modprobe", "a100_hbm_auto", "stop_fb=0", "hbm_auto=0", f"hbm_idle_ms={target_idle}"],
             check=True,
         )
-    IDLE_PATH.write_text(f"{IDLE_MS}\n")
+    IDLE_PATH.write_text(f"{target_idle}\n")
     set_auto(False)
-    print(f"[a100-hbm-auto] started (stop_fb=0 / 756 MHz, idle_ms={IDLE_MS})", flush=True)
+    print(f"[a100-hbm-auto] started (stop_fb=0 / 756 MHz, idle_ms={target_idle})", flush=True)
 
     while not stop_flag:
         state = service_state()
